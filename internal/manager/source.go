@@ -12,9 +12,14 @@ import (
 )
 
 func (m *Manager) InstallVersion(feed, version string) (string, error) {
+	var err error
+	version, err = m.projectVersion(version)
+	if err != nil {
+		return "", err
+	}
 	if feed != "" {
 		if version == "" {
-			return "", fmt.Errorf("--feed requires an explicit --version")
+			return "", fmt.Errorf("--feed requires an explicit --version or a project pin")
 		}
 	} else {
 		pinned := m.Release.CSharp.Version

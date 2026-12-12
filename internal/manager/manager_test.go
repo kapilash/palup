@@ -179,6 +179,7 @@ func fixture(t *testing.T) (*Manager, *fakeProcess, *atomic.Int32) {
 	t.Cleanup(server.Close)
 	p := &fakeProcess{t: t}
 	m := New(t.TempDir(), io.Discard)
+	m.Directory = t.TempDir()
 	m.Execute = p.run
 	m.Client = server.Client()
 	m.Release.Platforms = map[string]catalog.Artifact{

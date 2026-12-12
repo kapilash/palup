@@ -2,8 +2,8 @@
 
 A small, standalone Go toolchain manager for PAL verification tools.
 The developer preview downloads pinned C# source, builds and caches its packages,
-provisions a pinned native F*/Pulse/Z3 bundle, checks the installation, and runs
-`palcs`. It does not edit consumer projects.
+provisions a pinned native F*/Pulse/Z3 bundle, initializes existing C# projects,
+and runs `palcs` with a portable project pin.
 
 ## Build
 
@@ -69,6 +69,71 @@ building; it does not force a rebuild of a valid cached installation.
 `--feed` supplies already-built packages instead and cannot be combined with
 `--nuget-config`.
 
+### Initialize an existing project
+
+With `palup` on `PATH`, run this from your project's directory (otherwise use
+the absolute path to your built executable):
+
+```sh
+palup init csharp --project MyApp.csproj
+dotnet build
+palup run csharp -- verify Identity.cs
+```
+
+Install the toolchain first. Use an SDK-style project declaring
+`TargetFramework` or `TargetFrameworks`. `init` selects the installed version, adds the
+matching `FStarLang.PalCSharp.Annotations` reference using `dotnet add package`,
+and restores it from the retained local packages alongside your existing NuGet
+sources. Other dependencies still use your configured sources. An explicit
+`--nuget-config PATH` is also supported; no NuGet configuration is rewritten.
+Package-source mapping policies may require explicitly allowing the local PAL
+package source.
+
+`--project` can be omitted when the current directory contains exactly one
+`.csproj`. `init` does not scaffold projects or search recursively. With several
+installed versions and no project pin, select one with `--version VERSION`.
+The explicit project's directory determines pin lookup, even when you invoke
+`init` from elsewhere.
+
+Commit the resulting `.palup.json` with the project:
+
+```json
+{
+  "schema": 1,
+  "tools": {
+    "csharp": {
+      "version": "0.0.0-preview.108e16e",
+      "fstar": "nightly-2026-12-10",
+      "z3": "5.3.0"
+    }
+  }
+}
+```
+
+The pin contains versions, not machine paths, feeds, or credentials.
+`install`, `doctor`, and `run` use the nearest `.palup.json` in the current
+directory or its ancestors. A missing pinned installation must be installed;
+an unsupported pin or conflicting `--version` is an error, never a fallback
+or implicit upgrade. A teammate can run `palup install csharp` from the pinned
+project; custom versions still require the appropriate `--feed`.
+
+Repeating `init` leaves project and pin files unchanged when already configured.
+An existing ancestor pin is reused, preserving entries for other languages.
+Conflicting annotations versions, duplicates, or references inconsistent across
+declared configurations/frameworks are rejected. For central package management,
+add the matching reference and central package version yourself before `init`;
+palup does not edit shared `Directory.Packages.props` files.
+
+If package addition or restore fails, palup rolls back its `.csproj` edit and
+does not publish the pin. Restore-generated `obj` files and downloaded packages
+may remain. Concurrently changed files are not blindly overwritten; this is not
+a crash-atomic multi-file transaction.
+
+Initialization does **not** register `dotnet palcs` or create a .NET tool
+manifest. Continue using `palup run csharp -- ...` to select the pinned F*
+environment. `palup run csharp -- setup` checks that setup; `init` prepares the
+consumer project.
+
 ### Verify C# files
 
 From a directory containing annotated C#:
@@ -94,12 +159,12 @@ public static class Example
 }
 ```
 
-This verifies the explicit file, not its `.csproj`. An ordinary C# project build
-still needs the annotations package reference. `install` and `doctor` print the
-retained local package-feed path; they do not add references or a local .NET tool
-manifest. Project initialization is outside this preview.
+This verifies the explicit file, not its `.csproj`. Use `init` to add the
+annotations reference needed for an ordinary C# build. `install` and `doctor`
+alone do not edit project files.
 
-Versions coexist. If more than one is installed, select explicitly:
+Versions coexist. Without a project pin, select explicitly if more than one
+is installed:
 
 ```sh
 ./palup run csharp --version 0.0.0-preview.108e16e -- verify Identity.cs
@@ -108,7 +173,7 @@ Versions coexist. If more than one is installed, select explicitly:
 This also applies if you installed the earlier `0.0.0-local.1` preview alongside
 the new source-built version.
 
-There is no implicit upgrade, global "latest" selection, or project pin file yet.
+There is no implicit upgrade or global "latest" selection.
 Repeating a source installation reuses the validated installation without
 rebuilding. Reusing an installed version number for different package contents
 is rejected.
@@ -122,7 +187,7 @@ override source bootstrapping:
 ./palup install csharp --feed ./feed --version 0.0.0-local.1
 ```
 
-`--feed` requires an explicit exact version and a trusted, flat directory
+`--feed` requires an exact version (from `--version` or a project pin) and a trusted, flat directory
 containing both matching packages:
 
 ```text
@@ -175,7 +240,8 @@ distribution. Real verification must be exercised on each supported target;
 cross-compilation alone is not that evidence.
 
 End-to-end installation and successful/failing C# proofs have been exercised on
-Linux x64. Native macOS and Windows validation is still pending.
+Linux x64 and reported working on native macOS and Windows. Project initialization
+has been exercised end to end on Linux; its native macOS/Windows check remains.
 
 ## Development
 

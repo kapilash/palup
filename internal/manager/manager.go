@@ -19,6 +19,7 @@ import (
 
 type Manager struct {
 	Home        string
+	Directory   string
 	Platform    string
 	NuGetConfig string
 	Release     catalog.Release
@@ -308,6 +309,11 @@ func (m *Manager) check(ctx context.Context, root, version string) (installation
 }
 
 func (m *Manager) selectVersion(version string) (string, error) {
+	var err error
+	version, err = m.projectVersion(version)
+	if err != nil {
+		return "", err
+	}
 	if version != "" {
 		return version, catalog.ValidateVersion(version)
 	}
@@ -349,6 +355,11 @@ func (m *Manager) Doctor(ctx context.Context, version string) (Status, error) {
 		return status, err
 	}
 	root := m.installDir(version)
+	if _, err := os.Stat(root); os.IsNotExist(err) {
+		return status, fmt.Errorf("C# %s is not installed for %s; run palup install csharp (local versions require --feed)", version, m.Platform)
+	} else if err != nil {
+		return status, err
+	}
 	_, tcRoot, err := m.check(ctx, root, version)
 	if err != nil {
 		return status, err
