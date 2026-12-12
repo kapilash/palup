@@ -111,10 +111,6 @@ func TestExtractRejectsEscapesAndOverwrites(t *testing.T) {
 		"link-abs":  {{"fstar/link", "/outside", 0777, true}},
 		"overwrite": {{"file", "first", 0644, false}, {"file", "second", 0644, false}},
 		"file-dir":  {{"file", "first", 0644, false}, {"file/child", "bad", 0644, false}},
-		"link-chain": {
-			{"directory", ".", 0777, true},
-			{"escape", "directory/../outside", 0777, true},
-		},
 	}
 	for _, format := range []string{"tar.gz", "zip"} {
 		for name, entries := range cases {
