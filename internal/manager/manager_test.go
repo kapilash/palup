@@ -28,6 +28,9 @@ import (
 type fakeProcess struct {
 	t            *testing.T
 	installs     atomic.Int32
+	packs        atomic.Int32
+	failPack     string
+	sdkError     error
 	failSetup    bool
 	wrongNightly bool
 	externalZ3   bool
@@ -40,7 +43,46 @@ func (p *fakeProcess) run(ctx context.Context, c sys.Command) error {
 	p.t.Helper()
 	if c.Exe == "dotnet" {
 		if len(c.Args) == 1 && c.Args[0] == "--list-sdks" {
+			if p.sdkError != nil {
+				return p.sdkError
+			}
 			fmt.Fprintln(c.Stdout, "10.0.100 [sdk]")
+			return nil
+		}
+		if c.Args[0] == "pack" {
+			p.packs.Add(1)
+			var feed, version string
+			id := csharp.ToolPackage
+			overriddenID := false
+			for i, arg := range c.Args {
+				if arg == "-o" {
+					feed = c.Args[i+1]
+				}
+				if strings.HasPrefix(arg, "-p:PackageId=") {
+					id = strings.TrimPrefix(arg, "-p:PackageId=")
+					overriddenID = true
+				}
+				if strings.HasPrefix(arg, "-p:PackageVersion=") {
+					version = strings.TrimPrefix(arg, "-p:PackageVersion=")
+				}
+			}
+			if id == p.failPack {
+				return errors.New("package build failed")
+			}
+			project := filepath.Base(c.Args[1])
+			if project == "Pal.Tool" && overriddenID {
+				return errors.New("global PackageId overrides collide in referenced projects")
+			}
+			if _, err := os.Stat(filepath.Join(c.Dir, c.Args[1], project+".csproj")); err != nil {
+				return fmt.Errorf("source project missing: %w", err)
+			}
+			if _, err := os.Stat(filepath.Join(filepath.Dir(c.Dir), "global.json")); err != nil {
+				return fmt.Errorf("SDK selection missing: %w", err)
+			}
+			if err := os.MkdirAll(feed, 0700); err != nil {
+				return err
+			}
+			writeFeedPackage(p.t, feed, id, version, "built")
 			return nil
 		}
 		if c.Args[0] == "tool" {
@@ -148,23 +190,28 @@ func fixture(t *testing.T) (*Manager, *fakeProcess, *atomic.Int32) {
 func writeFeed(t *testing.T, feed, version, suffix string) {
 	t.Helper()
 	for _, id := range []string{csharp.ToolPackage, csharp.AnnotationsPackage} {
-		f, err := os.Create(filepath.Join(feed, id+"."+version+".nupkg"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		z := zip.NewWriter(f)
-		w, err := z.Create(id + ".nuspec")
-		if err != nil {
-			t.Fatal(err)
-		}
-		fmt.Fprintf(w, `<package><metadata><id>%s</id><version>%s</version><description>%s</description></metadata></package>`,
-			id, version, suffix)
-		if err := z.Close(); err != nil {
-			t.Fatal(err)
-		}
-		if err := f.Close(); err != nil {
-			t.Fatal(err)
-		}
+		writeFeedPackage(t, feed, id, version, suffix)
+	}
+}
+
+func writeFeedPackage(t *testing.T, feed, id, version, suffix string) {
+	t.Helper()
+	f, err := os.Create(filepath.Join(feed, id+"."+version+".nupkg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	z := zip.NewWriter(f)
+	w, err := z.Create(id + ".nuspec")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Fprintf(w, `<package><metadata><id>%s</id><version>%s</version><description>%s</description></metadata></package>`,
+		id, version, suffix)
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
 

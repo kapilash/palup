@@ -166,6 +166,8 @@ func (e *extractor) tar(file string) error {
 			return err
 		}
 		switch h.Typeflag {
+		case tar.TypeXGlobalHeader:
+			continue
 		case tar.TypeReg, tar.TypeRegA, tar.TypeDir:
 			err = e.entry(h.Name, h.FileInfo().Mode(), h.Size, tr)
 		case tar.TypeSymlink, tar.TypeLink:

@@ -11,9 +11,16 @@ type Artifact struct {
 	Format string
 }
 
+type Source struct {
+	Commit   string
+	Version  string
+	Artifact Artifact
+}
+
 type Release struct {
 	Nightly   string
 	Solver    string
+	CSharp    Source
 	Platforms map[string]Artifact
 }
 
@@ -23,6 +30,15 @@ func Preview() Release {
 	return Release{
 		Nightly: "nightly-2026-12-10",
 		Solver:  "5.3.0",
+		CSharp: Source{
+			Commit:  "108e16e03cb8cb3af7d5496aa30745f6758d0678",
+			Version: "0.0.0-preview.108e16e",
+			Artifact: Artifact{
+				URL:    "https://codeload.github.com/FStarLang/pal-csharp/tar.gz/108e16e03cb8cb3af7d5496aa30745f6758d0678",
+				SHA256: "2ea70d9c5b671b83a2f56c306da3c65268e61af5c8ee3ce814f87cf92cda1ff9",
+				Format: "tar.gz",
+			},
+		},
 		Platforms: map[string]Artifact{
 			"darwin/arm64": {base + "fstar-Darwin-arm64.tar.gz", "042570a61d57fb80ec623701781b6278576736946d1f62cfbfa03ffb29c8229f", "tar.gz"},
 			"darwin/amd64": {base + "fstar-Darwin-x86_64.tar.gz", "68f2afc76b3a120c2994bda924d881b444f04940533e8c7291487db8eb0e5dc1", "tar.gz"},

@@ -55,7 +55,8 @@ func (m *Manager) toolchainDir(a catalog.Artifact) string {
 }
 
 func (m *Manager) Install(ctx context.Context, feed, version string) (string, error) {
-	if err := catalog.ValidateVersion(version); err != nil {
+	version, err := m.InstallVersion(feed, version)
+	if err != nil {
 		return "", err
 	}
 	artifact, err := m.Release.Artifact(m.Platform)
@@ -66,6 +67,25 @@ func (m *Manager) Install(ctx context.Context, feed, version string) (string, er
 		return "", err
 	}
 	target := m.installDir(version)
+	var sourceHash string
+	if feed == "" {
+		sourceHash = m.Release.CSharp.Artifact.SHA256
+		if _, err := os.Stat(target); err == nil {
+			i, _, err := m.check(ctx, target, version)
+			if err != nil {
+				return "", fmt.Errorf("existing installation is invalid (not overwritten): %w", err)
+			}
+			if i.SourceHash == sourceHash {
+				return target, nil
+			}
+		} else if !os.IsNotExist(err) {
+			return "", err
+		}
+		feed, err = m.prepareFeed(ctx)
+		if err != nil {
+			return "", err
+		}
+	}
 	parent := filepath.Dir(target)
 	if err := os.MkdirAll(parent, 0700); err != nil {
 		return "", err
@@ -102,7 +122,7 @@ func (m *Manager) Install(ctx context.Context, feed, version string) (string, er
 	i := installation{
 		Schema: 1, Language: "csharp", Version: version, Platform: m.Platform,
 		Nightly: m.Release.Nightly, ArtifactHash: artifact.SHA256,
-		ToolDLL: dll, ToolHash: hash, Packages: packages,
+		ToolDLL: dll, ToolHash: hash, SourceHash: sourceHash, Packages: packages,
 	}
 	if err := writeJSON(filepath.Join(stage, "install.json"), i); err != nil {
 		return "", err
@@ -307,7 +327,7 @@ func (m *Manager) selectVersion(version string) (string, error) {
 		}
 	}
 	if len(versions) == 0 {
-		return "", fmt.Errorf("no C# installation for %s; run palup install csharp --feed DIR --version VERSION", m.Platform)
+		return "", fmt.Errorf("no C# installation for %s; run palup install csharp", m.Platform)
 	}
 	if len(versions) > 1 {
 		return "", fmt.Errorf("multiple C# versions installed (%s); select one with --version", strings.Join(versions, ", "))

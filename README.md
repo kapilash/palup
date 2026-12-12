@@ -1,9 +1,9 @@
 # palup
 
 A small, standalone Go toolchain manager for PAL verification tools.
-The developer preview installs C# tooling from a local NuGet feed, provisions a
-pinned native F*/Pulse/Z3 bundle, checks the installation, and runs `palcs`.
-It does not edit consumer projects.
+The developer preview downloads pinned C# source, builds and caches its packages,
+provisions a pinned native F*/Pulse/Z3 bundle, checks the installation, and runs
+`palcs`. It does not edit consumer projects.
 
 ## Build
 
@@ -11,48 +11,42 @@ Requires Go 1.25 or later to build; the resulting executable does not require Go
 on the user's machine.
 
 ```sh
-go install ./cmd/palup
+go build ./cmd/palup
 ```
 
-The executable is installed in `GOBIN`, or `GOPATH/bin` by default. That directory
-must be on your `PATH` to use the commands below.
+This silently writes `palup` (`palup.exe` on Windows) in the current directory;
+`GOPATH` and `GOBIN` do not need setting. Examples below use `./palup`; in Windows
+PowerShell use `.\palup.exe` instead.
+
+Alternatively, `go install ./cmd/palup` installs to `GOBIN`, or `GOPATH/bin` by
+default. Put that directory on `PATH` to invoke it as `palup`.
 
 ## C# developer preview
 
-Install the **.NET 10 SDK** first. `palup` detects it but does not install SDKs.
-
-Prepare a trusted, flat local feed containing these two packages with the same
-exact version:
-
-```text
-FStarLang.PalCSharp.Tool.0.0.0-local.1.nupkg
-FStarLang.PalCSharp.Annotations.0.0.0-local.1.nupkg
-```
-
-For example, from a compatible `pal-csharp` checkout:
-
 ```sh
-dotnet pack src/Pal.Tool -c Release -o ./feed -p:PackageVersion=0.0.0-local.1
-dotnet pack src/Pal.Annotations -c Release -o ./feed -p:PackageId=FStarLang.PalCSharp.Annotations -p:PackageVersion=0.0.0-local.1
+./palup install csharp
+./palup doctor csharp
 ```
 
-The compatibility baseline is the packaged workflow at
-[`FStarLang/pal-csharp` commit `108e16e`](https://github.com/FStarLang/pal-csharp/tree/108e16e03cb8cb3af7d5496aa30745f6758d0678):
-F* `nightly-2026-12-10` with bundled Z3 `5.3.0`. Packages built from another revision
-must accept that same toolchain; `palup` runs `palcs setup` before publishing an
-installation. This check is not a guarantee of compatibility for every proof.
-The feed packages are supplied by you; their recorded hashes detect subsequent
-changes, not publisher authenticity.
+No manual repository clone, `dotnet pack`, `--feed`, or `--version` is needed.
+The first install downloads a checksummed source snapshot at
+[`FStarLang/pal-csharp` commit `108e16e`](https://github.com/FStarLang/pal-csharp/tree/108e16e03cb8cb3af7d5496aa30745f6758d0678),
+builds the tool and annotations as `0.0.0-preview.108e16e`, then installs them
+with F* `nightly-2026-12-10` and bundled Z3 `5.3.0`. Packages are cached for reuse.
+Building restores dependencies from nuget.org, so the first install needs
+internet access to GitHub and NuGet. Git is not required.
 
-```sh
-palup install csharp --feed ./feed --version 0.0.0-local.1
-palup doctor csharp
-```
+The **.NET 10 SDK** is required. If it is missing, `palup` stops before downloading
+anything and prints the [official .NET 10 download page](https://dotnet.microsoft.com/download/dotnet/10.0).
+Choose the **SDK**, not just the runtime, for your OS and architecture. After
+installation, open a new terminal and rerun the command. `palup` does not install
+or change system SDKs. Source builds select a stable .NET 10 SDK even when newer
+SDK major versions are also installed.
 
 From a directory containing annotated C#:
 
 ```sh
-palup run csharp -- verify Identity.cs
+./palup run csharp -- verify Identity.cs
 ```
 
 `run` launches the installed managed entry point directly, supplying its pinned
@@ -80,12 +74,45 @@ manifest. Project initialization is outside this preview.
 Versions coexist. If more than one is installed, select explicitly:
 
 ```sh
-palup run csharp --version 0.0.0-local.1 -- verify Identity.cs
+./palup run csharp --version 0.0.0-preview.108e16e -- verify Identity.cs
 ```
 
+This also applies if you installed the earlier `0.0.0-local.1` preview alongside
+the new source-built version.
+
 There is no implicit upgrade, global "latest" selection, or project pin file yet.
-Reinstalling the same version from identical packages is idempotent. Reusing an
-installed version number for different package contents is rejected.
+Repeating a source installation reuses the validated installation without
+rebuilding. Reusing an installed version number for different package contents
+is rejected.
+
+### Optional local feed
+
+For development against another compatible C# checkout, a local feed can still
+override source bootstrapping:
+
+```sh
+./palup install csharp --feed ./feed --version 0.0.0-local.1
+```
+
+`--feed` requires an explicit exact version and a trusted, flat directory
+containing both matching packages:
+
+```text
+FStarLang.PalCSharp.Tool.0.0.0-local.1.nupkg
+FStarLang.PalCSharp.Annotations.0.0.0-local.1.nupkg
+```
+
+For example, from a compatible `pal-csharp` checkout:
+
+```sh
+dotnet pack src/Pal.Tool -c Release -o ./feed -p:PackageVersion=0.0.0-local.1
+dotnet pack src/Pal.Annotations -c Release -o ./feed -p:PackageId=FStarLang.PalCSharp.Annotations -p:PackageVersion=0.0.0-local.1
+```
+
+These packages must accept the same pinned F*/Z3 toolchain. `palup` runs
+`palcs setup` before publishing any installation, but that is not a compatibility
+guarantee for every proof. For supplied local packages, recorded hashes detect
+subsequent changes, not publisher authenticity.
 
 ## Storage and integrity
 
@@ -100,10 +127,13 @@ The default per-user data directory is:
 Set `PALUP_HOME` to use another directory, including for isolated CI runs.
 Nothing is added to shell profiles or the system `PATH`.
 
-F* archive SHA256 digests are compiled into the release catalog, sourced from the
-upstream GitHub release assets. Downloads are verified before extraction; archive
-writes are confined to staging. Complete bundles, including Pulse and Z3, are
-retained and shared across C# versions that use the same pinned artifact.
+Source-snapshot and F* archive SHA256 digests are compiled into the release
+catalog; F* digests come from upstream GitHub release assets. Downloads are
+verified before extraction; archive writes are confined to staging. Source builds
+run in temporary directories, using a private NuGet dependency cache under
+`PALUP_HOME`. Completed package feeds are checksummed and cached per platform and
+source snapshot. Complete F* bundles, including Pulse and Z3, are retained and
+shared across C# versions that use the same pinned artifact.
 Validated staging directories are published by directory rename; unfinished
 staging directories are never selected.
 

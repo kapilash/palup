@@ -20,6 +20,10 @@ import (
 
 const ToolPackage = "FStarLang.PalCSharp.Tool"
 const AnnotationsPackage = "FStarLang.PalCSharp.Annotations"
+const SDKDownloadURL = "https://dotnet.microsoft.com/download/dotnet/10.0"
+
+const sdkGuidance = "Install the .NET 10 SDK (not just the runtime) for your OS and architecture:\n" +
+	SDKDownloadURL + "\nThen open a new terminal and rerun palup."
 
 type Package struct {
 	Name   string `json:"name"`
@@ -31,14 +35,19 @@ func SDK(ctx context.Context, run sys.Runner) error {
 	defer cancel()
 	var out bytes.Buffer
 	if err := run(ctx, sys.Command{Exe: "dotnet", Args: []string{"--list-sdks"}, Stdout: &out, Stderr: &out}); err != nil {
-		return fmt.Errorf("install the .NET 10 SDK and make dotnet available on PATH: %w", err)
+		return fmt.Errorf("cannot find a usable .NET SDK: %w\n%s", err, sdkGuidance)
 	}
 	for _, line := range strings.Split(out.String(), "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "10.0.") {
+		fields := strings.Fields(line)
+		if len(fields) > 0 && strings.HasPrefix(fields[0], "10.0.") && !strings.Contains(fields[0], "-") {
 			return nil
 		}
 	}
-	return fmt.Errorf("the .NET 10 SDK is required; installed SDKs:\n%s", strings.TrimSpace(out.String()))
+	installed := strings.TrimSpace(out.String())
+	if installed == "" {
+		installed = "(none)"
+	}
+	return fmt.Errorf("the .NET 10 SDK is required; installed SDKs:\n%s\n%s", installed, sdkGuidance)
 }
 
 func CopyPackages(feed, destination, version string) ([]Package, error) {

@@ -17,13 +17,15 @@ import (
 var version = "dev"
 
 const usage = `Usage:
+  palup install csharp
   palup install csharp --feed DIR --version VERSION
   palup doctor csharp [--version VERSION]
   palup run csharp [--version VERSION] -- <palcs arguments>
   palup --version
 
-Developer preview: requires the .NET 10 SDK and a flat local NuGet feed
-containing matching FStarLang.PalCSharp.Tool and Annotations packages.
+Downloads pinned C# source and builds/caches packages with the .NET 10 SDK.
+Use --feed and --version to supply existing local packages instead.
+SDK download: https://dotnet.microsoft.com/download/dotnet/10.0
 PALUP_HOME overrides the per-user installation directory.
 No project files, shell profiles, or system SDKs are modified.
 `
@@ -71,9 +73,6 @@ func execute(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 	if command != "run" && flags.NArg() != 0 {
 		return fmt.Errorf("unexpected arguments: %v", flags.Args())
 	}
-	if command == "install" && (feed == "" || *selection == "") {
-		return fmt.Errorf("install requires --feed DIR and --version VERSION")
-	}
 	if command == "run" && flags.NArg() == 0 {
 		return fmt.Errorf("run requires palcs arguments after -- (for example: -- verify Identity.cs)")
 	}
@@ -84,15 +83,21 @@ func execute(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 	m := manager.New(home, stderr)
 	switch command {
 	case "install":
-		feed, err := filepath.Abs(feed)
+		selected, err := m.InstallVersion(feed, *selection)
 		if err != nil {
 			return err
 		}
-		root, err := m.Install(ctx, feed, *selection)
+		if feed != "" {
+			feed, err = filepath.Abs(feed)
+			if err != nil {
+				return err
+			}
+		}
+		root, err := m.Install(ctx, feed, selected)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "Installed C# %s for %s\nLocal packages: %s\n", *selection, m.Platform, filepath.Join(root, "packages"))
+		fmt.Fprintf(stdout, "Installed C# %s for %s\nLocal packages: %s\n", selected, m.Platform, filepath.Join(root, "packages"))
 	case "doctor":
 		s, err := m.Doctor(ctx, *selection)
 		if err != nil {

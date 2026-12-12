@@ -21,7 +21,15 @@ type installation struct {
 	ArtifactHash string           `json:"artifact_sha256"`
 	ToolDLL      string           `json:"tool_dll"`
 	ToolHash     string           `json:"tool_sha256"`
+	SourceHash   string           `json:"source_sha256,omitempty"`
 	Packages     []csharp.Package `json:"packages"`
+}
+
+type cachedFeed struct {
+	Schema     int              `json:"schema"`
+	Version    string           `json:"version"`
+	SourceHash string           `json:"source_sha256"`
+	Packages   []csharp.Package `json:"packages"`
 }
 
 type toolchain struct {
@@ -71,11 +79,18 @@ func (i installation) validate(version, platform string, release catalog.Release
 	if i.Schema != 1 || i.Language != "csharp" || i.Version != version || i.Platform != platform ||
 		i.Nightly != release.Nightly || i.ArtifactHash != artifact.SHA256 ||
 		!filepath.IsLocal(i.ToolDLL) || filepath.Base(i.ToolDLL) != "palcs.dll" ||
-		!validHash(i.ToolHash) || len(i.Packages) != 2 {
+		!validHash(i.ToolHash) || (i.SourceHash != "" && !validHash(i.SourceHash)) {
 		return fmt.Errorf("invalid or incompatible C# installation metadata")
 	}
+	return validatePackages(i.Packages, version)
+}
+
+func validatePackages(packages []csharp.Package, version string) error {
+	if len(packages) != 2 {
+		return fmt.Errorf("invalid C# package metadata")
+	}
 	for n, id := range []string{csharp.ToolPackage, csharp.AnnotationsPackage} {
-		if i.Packages[n].Name != id+"."+version+".nupkg" || !validHash(i.Packages[n].SHA256) {
+		if packages[n].Name != id+"."+version+".nupkg" || !validHash(packages[n].SHA256) {
 			return fmt.Errorf("invalid C# package metadata")
 		}
 	}
