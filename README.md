@@ -253,7 +253,49 @@ go vet ./...
 Tests use local HTTP servers and fake subprocesses; they do not download F* or
 require .NET. CI runs them on Linux, macOS, and Windows.
 
-The release catalog and installation metadata are separate from the C# adapter
-and operating-system effects. PAL-Go verification is a future goal: **this
-implementation is not formally verified**. Neither PAL-Go nor `vdag` is a build
-or runtime dependency.
+### Local PAL-Go dogfooding
+
+The installer uses `internal/archivebudget.Admit` for regular entries and tar
+links. This pure Go core has PAL-Go contracts proving, for every `int64` input:
+accepted reservations stay within 4 GiB and 200,000 entries, accounting is exact
+and cannot overflow, invalid sizes/states are rejected, and rejection preserves
+the previous accounting. Zero-byte entries still consume an entry slot.
+
+With compatible local PAL-Go and F*/Pulse installations, run from this repository:
+
+```sh
+FSTAR_HOME=/path/to/FStar go run ./tools/verify -palgo-root ../pal-go
+```
+
+In PowerShell:
+
+```powershell
+go run ./tools/verify -palgo-root ..\pal-go -fstar-home C:\path\to\FStar
+```
+
+Without `-fstar-home` or `FSTAR_HOME`, the runner uses `pal-go/tools/fstar`.
+This is an opt-in developer check, not a new `palup` subcommand. It builds the
+local translator, verifies the required PAL-Go arithmetic/sequence support, and
+verifies the actual installer core with `-no-trusted` and Z3 resource limit 10.
+It then removes the cumulative-size protection in a generated copy: that copy
+must still compile and translate, but Pulse must reject its postcondition.
+Missing tools, translation failures, and unrelated F* failures do not count as a
+successful negative test.
+
+Generated Pulse, separate proof caches, the proof-only Go workspace, and
+`negative.log` are retained in the printed `bin/proof/run-*` directory. The
+workspace resolves PAL-Go's specification vocabulary without changing either
+repository's `go.mod` or adding a runtime dependency. The runner does not download
+F* or install Go dependencies into this module; building PAL-Go may restore its
+own declared dependencies.
+
+The gate has been exercised locally with PAL-Go `970d357` and F*
+`0046fcd93e04e936c7a629459e36b427d7e4a04a`. Do not assume the separately pinned
+C# nightly is compatible with every PAL-Go checkout. The Go runner avoids a Bash
+dependency, but native macOS/Windows proof runs have not yet been exercised.
+
+**Only the extraction-accounting core is formally verified.** Archive parsing,
+filesystem confinement, link handling, hashing, downloads, and the integration
+with I/O remain outside this proof. Ordinary Go tests cover the integration;
+normal builds and CI do not require PAL-Go or F*. Neither PAL-Go nor `vdag` is a
+build or runtime dependency of `palup`.

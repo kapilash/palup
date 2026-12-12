@@ -11,6 +11,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/kapilash/palup/internal/archivebudget"
 )
 
 type archiveLink struct {
@@ -22,7 +24,7 @@ type archiveLink struct {
 type extractor struct {
 	root  *os.Root
 	total int64
-	count int
+	count int64
 	links []archiveLink
 }
 
@@ -70,16 +72,23 @@ func Extract(archive, format, destination string) error {
 	return nil
 }
 
+func (e *extractor) reserve(size int64) error {
+	total, count, ok := archivebudget.Admit(e.total, e.count, size)
+	if !ok {
+		return fmt.Errorf("archive exceeds extraction limits")
+	}
+	e.total, e.count = total, count
+	return nil
+}
+
 func (e *extractor) entry(name string, mode fs.FileMode, size int64, body io.Reader) error {
 	local, err := archivePath(name)
 	if err != nil {
 		return err
 	}
-	e.count++
-	if size < 0 || size > 4<<30 || e.total > (4<<30)-size || e.count > 200000 {
-		return fmt.Errorf("archive exceeds extraction limits")
+	if err := e.reserve(size); err != nil {
+		return err
 	}
-	e.total += size
 	if mode.IsDir() {
 		return e.root.MkdirAll(local, 0755)
 	}
@@ -171,9 +180,8 @@ func (e *extractor) tar(file string) error {
 		case tar.TypeReg, tar.TypeRegA, tar.TypeDir:
 			err = e.entry(h.Name, h.FileInfo().Mode(), h.Size, tr)
 		case tar.TypeSymlink, tar.TypeLink:
-			e.count++
-			if e.count > 200000 {
-				return fmt.Errorf("archive exceeds extraction limits")
+			if err := e.reserve(0); err != nil {
+				return err
 			}
 			err = e.link(h.Name, h.Linkname, h.Typeflag == tar.TypeLink)
 		default:
@@ -192,7 +200,7 @@ func (e *extractor) zip(file string) error {
 	}
 	defer z.Close()
 	for _, f := range z.File {
-		if f.UncompressedSize64 > 4<<30 {
+		if f.UncompressedSize64 > archivebudget.MaxBytes {
 			return fmt.Errorf("archive exceeds extraction limits")
 		}
 		body, err := f.Open()
