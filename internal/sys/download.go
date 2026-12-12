@@ -36,6 +36,21 @@ func CheckHash(path, want string) error {
 	return nil
 }
 
+func checkedDownload(target, digest string) (string, error) {
+	info, err := os.Stat(target)
+	if err != nil {
+		return "", err
+	}
+	file := target
+	if info.IsDir() {
+		file = filepath.Join(target, "archive")
+	}
+	if err := CheckHash(file, digest); err != nil {
+		return "", err
+	}
+	return file, nil
+}
+
 func Download(ctx context.Context, client *http.Client, cache, url, digest string) (string, error) {
 	b, err := hex.DecodeString(digest)
 	if err != nil || len(b) != sha256.Size {
@@ -46,10 +61,11 @@ func Download(ctx context.Context, client *http.Client, cache, url, digest strin
 	}
 	target := filepath.Join(cache, digest)
 	if _, err := os.Stat(target); err == nil {
-		if err := CheckHash(target, digest); err != nil {
+		file, err := checkedDownload(target, digest)
+		if err != nil {
 			return "", fmt.Errorf("damaged download cache; remove %s and retry: %w", target, err)
 		}
-		return target, nil
+		return file, nil
 	} else if !os.IsNotExist(err) {
 		return "", err
 	}
@@ -67,11 +83,15 @@ func Download(ctx context.Context, client *http.Client, cache, url, digest strin
 	if res.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("download %s: %s", url, res.Status)
 	}
-	f, err := os.CreateTemp(cache, ".download-")
+	stage, err := os.MkdirTemp(cache, ".download-")
 	if err != nil {
 		return "", err
 	}
-	defer os.Remove(f.Name())
+	defer os.RemoveAll(stage)
+	f, err := os.OpenFile(filepath.Join(stage, "archive"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return "", err
+	}
 	h := sha256.New()
 	const limit = 1 << 30
 	n, copyErr := io.Copy(io.MultiWriter(f, h), io.LimitReader(res.Body, limit+1))
@@ -88,10 +108,13 @@ func Download(ctx context.Context, client *http.Client, cache, url, digest strin
 	if got := hex.EncodeToString(h.Sum(nil)); got != digest {
 		return "", fmt.Errorf("SHA256 mismatch for %s: expected %s, got %s", url, digest, got)
 	}
-	if err := os.Rename(f.Name(), target); err != nil {
-		if check := CheckHash(target, digest); check != nil {
+	// Renaming a nonempty directory cannot replace a published cache entry.
+	if err := os.Rename(stage, target); err != nil {
+		file, check := checkedDownload(target, digest)
+		if check != nil {
 			return "", err
 		}
+		return file, nil
 	}
-	return target, nil
+	return filepath.Join(target, "archive"), nil
 }
