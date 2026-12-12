@@ -18,12 +18,13 @@ import (
 )
 
 type Manager struct {
-	Home     string
-	Platform string
-	Release  catalog.Release
-	Client   *http.Client
-	Execute  sys.Runner
-	Log      io.Writer
+	Home        string
+	Platform    string
+	NuGetConfig string
+	Release     catalog.Release
+	Client      *http.Client
+	Execute     sys.Runner
+	Log         io.Writer
 }
 
 type Status struct {

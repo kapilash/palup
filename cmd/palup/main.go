@@ -17,13 +17,14 @@ import (
 var version = "dev"
 
 const usage = `Usage:
-  palup install csharp
+  palup install csharp [--nuget-config PATH]
   palup install csharp --feed DIR --version VERSION
   palup doctor csharp [--version VERSION]
   palup run csharp [--version VERSION] -- <palcs arguments>
   palup --version
 
 Downloads pinned C# source and builds/caches packages with the .NET 10 SDK.
+Source builds honor user NuGet settings; use --nuget-config for an explicit file.
 Use --feed and --version to supply existing local packages instead.
 SDK download: https://dotnet.microsoft.com/download/dotnet/10.0
 PALUP_HOME overrides the per-user installation directory.
@@ -63,9 +64,10 @@ func execute(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 	flags := flag.NewFlagSet(command+" csharp", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	selection := flags.String("version", "", "exact C# package version")
-	var feed string
+	var feed, nugetConfig string
 	if command == "install" {
 		flags.StringVar(&feed, "feed", "", "flat local NuGet feed directory")
+		flags.StringVar(&nugetConfig, "nuget-config", "", "NuGet.Config for source-build dependency restore")
 	}
 	if err := flags.Parse(args[2:]); err != nil {
 		return err
@@ -86,6 +88,22 @@ func execute(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		selected, err := m.InstallVersion(feed, *selection)
 		if err != nil {
 			return err
+		}
+		if nugetConfig != "" {
+			if feed != "" {
+				return fmt.Errorf("--nuget-config applies to source builds; do not combine it with --feed")
+			}
+			m.NuGetConfig, err = filepath.Abs(nugetConfig)
+			if err != nil {
+				return err
+			}
+			info, err := os.Stat(m.NuGetConfig)
+			if err != nil {
+				return fmt.Errorf("read --nuget-config: %w", err)
+			}
+			if !info.Mode().IsRegular() {
+				return fmt.Errorf("--nuget-config must name a configuration file")
+			}
 		}
 		if feed != "" {
 			feed, err = filepath.Abs(feed)

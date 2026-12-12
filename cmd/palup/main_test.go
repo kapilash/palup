@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -21,5 +22,34 @@ func TestInstallWithoutFeedReportsMissingSDK(t *testing.T) {
 	entries, err := os.ReadDir(home)
 	if err != nil || len(entries) != 0 {
 		t.Fatal("missing SDK caused installation writes")
+	}
+}
+
+func TestNuGetConfigValidationPrecedesInstallation(t *testing.T) {
+	home, dir := t.TempDir(), t.TempDir()
+	t.Setenv("PALUP_HOME", home)
+	t.Setenv("PATH", t.TempDir())
+	config := filepath.Join(dir, "company.config")
+	if err := os.WriteFile(config, []byte("<configuration/>"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--nuget-config", filepath.Join(dir, "missing.config")}, "read --nuget-config"},
+		{[]string{"--nuget-config", dir}, "must name a configuration file"},
+		{[]string{"--nuget-config", config, "--feed", dir, "--version", "1.0.0"}, "do not combine"},
+		{[]string{"--nuget-config", config}, csharp.SDKDownloadURL},
+	}
+	for _, c := range cases {
+		err := execute(context.Background(), append([]string{"install", "csharp"}, c.args...), nil, io.Discard, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Fatalf("arguments %v: got %v, want %s", c.args, err, c.want)
+		}
+	}
+	entries, err := os.ReadDir(home)
+	if err != nil || len(entries) != 0 {
+		t.Fatal("invalid configuration options caused installation writes")
 	}
 }

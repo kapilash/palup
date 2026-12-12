@@ -33,8 +33,9 @@ The first install downloads a checksummed source snapshot at
 [`FStarLang/pal-csharp` commit `108e16e`](https://github.com/FStarLang/pal-csharp/tree/108e16e03cb8cb3af7d5496aa30745f6758d0678),
 builds the tool and annotations as `0.0.0-preview.108e16e`, then installs them
 with F* `nightly-2026-12-10` and bundled Z3 `5.3.0`. Packages are cached for reuse.
-Building restores dependencies from nuget.org, so the first install needs
-internet access to GitHub and NuGet. Git is not required.
+Building restores dependencies using your normal user-level NuGet settings, so
+the first install needs access to GitHub and your configured package sources.
+On an unconfigured machine, NuGet normally uses nuget.org. Git is not required.
 
 The **.NET 10 SDK** is required. If it is missing, `palup` stops before downloading
 anything and prints the [official .NET 10 download page](https://dotnet.microsoft.com/download/dotnet/10.0).
@@ -42,6 +43,33 @@ Choose the **SDK**, not just the runtime, for your OS and architecture. After
 installation, open a new terminal and rerun the command. `palup` does not install
 or change system SDKs. Source builds select a stable .NET 10 SDK even when newer
 SDK major versions are also installed.
+
+### Corporate NuGet configuration
+
+Source builds do not force nuget.org or replace your user-level package sources.
+If your company uses an approved mirror, configure it through NuGet as usual.
+To use a particular project or company configuration file, pass it explicitly:
+
+```sh
+./palup install csharp --nuget-config /path/to/NuGet.Config
+```
+
+In PowerShell:
+
+```powershell
+.\palup.exe install csharp --nuget-config 'C:\path\to\NuGet.Config'
+```
+
+Builds run in a temporary source directory, not your project's directory, so
+project-local configuration must be supplied explicitly. NuGet handles
+authentication through your existing configuration and credential providers.
+`palup` does not embed credentials, add a public-feed fallback, or change the
+company configuration. This option affects dependency restore when packages need
+building; it does not force a rebuild of a valid cached installation.
+`--feed` supplies already-built packages instead and cannot be combined with
+`--nuget-config`.
+
+### Verify C# files
 
 From a directory containing annotated C#:
 

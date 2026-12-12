@@ -83,7 +83,7 @@ func (m *Manager) prepareFeed(ctx context.Context) (string, error) {
 	root := filepath.Join(work, "pal-csharp-"+source.Commit)
 	feed := filepath.Join(work, "packed")
 	fmt.Fprintf(m.Log, "palup: building C# packages %s with the .NET 10 SDK\n", source.Version)
-	if err := csharp.Build(ctx, m.Execute, root, feed, filepath.Join(m.Home, "cache", "nuget"), source.Version, m.Log); err != nil {
+	if err := csharp.Build(ctx, m.Execute, root, feed, filepath.Join(m.Home, "cache", "nuget"), source.Version, m.NuGetConfig, m.Log); err != nil {
 		return "", err
 	}
 	stage, err := os.MkdirTemp(parent, ".feed-")

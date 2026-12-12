@@ -10,24 +10,22 @@ import (
 	"github.com/kapilash/palup/internal/sys"
 )
 
-func Build(ctx context.Context, run sys.Runner, source, feed, packageCache, version string, output io.Writer) error {
+func Build(ctx context.Context, run sys.Runner, source, feed, packageCache, version, config string, output io.Writer) error {
 	work := filepath.Dir(source)
 	if err := os.WriteFile(filepath.Join(work, "global.json"), []byte(
 		`{"sdk":{"version":"10.0.100","rollForward":"latestFeature","allowPrerelease":false}}`), 0600); err != nil {
 		return err
 	}
-	config := filepath.Join(work, "NuGet.Config")
-	if err := os.WriteFile(config, []byte(
-		`<configuration><packageSources><clear/><add key="nuget.org" value="https://api.nuget.org/v3/index.json"/></packageSources><fallbackPackageFolders><clear/></fallbackPackageFolders></configuration>`), 0600); err != nil {
-		return err
-	}
-	env := sys.WithEnv(os.Environ(), map[string]string{
+	overrides := map[string]string{
 		"NUGET_PACKAGES":                            packageCache,
-		"RestoreConfigFile":                         config,
 		"DOTNET_CLI_TELEMETRY_OPTOUT":               "1",
 		"DOTNET_SKIP_FIRST_TIME_EXPERIENCE":         "1",
 		"DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE": "true",
-	})
+	}
+	if config != "" {
+		overrides["RestoreConfigFile"] = config
+	}
+	env := sys.WithEnv(os.Environ(), overrides)
 	for _, project := range []struct{ path, id string }{
 		{filepath.Join("src", "Pal.Tool"), ToolPackage},
 		{filepath.Join("src", "Pal.Annotations"), AnnotationsPackage},
