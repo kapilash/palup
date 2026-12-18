@@ -5,8 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -20,21 +19,29 @@ import (
 	"github.com/kapilash/palup/internal/csharp"
 )
 
-func sourceFixture(t *testing.T) (*Manager, *fakeProcess, *atomic.Int32, *atomic.Int32) {
+const (
+	testTag     = "olympus/nightly-2026-12-18"
+	testVersion = "0.0.0-nightly.20261218"
+	testCommit  = "108e16e03cb8cb3af7d5496aa30745f6758d0678"
+)
+
+func makeSourceArchive(t *testing.T, commit, fstarDate string) []byte {
 	t.Helper()
-	m, p, fstarRequests := fixture(t)
 	var archive bytes.Buffer
 	gz := gzip.NewWriter(&archive)
 	tw := tar.NewWriter(gz)
 	if err := tw.WriteHeader(&tar.Header{
 		Name: "pax_global_header", Typeflag: tar.TypeXGlobalHeader,
-		PAXRecords: map[string]string{"comment": m.Release.CSharp.Commit},
+		PAXRecords: map[string]string{"comment": commit},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for _, project := range []string{"Pal.Tool", "Pal.Annotations"} {
-		name := "pal-csharp-" + m.Release.CSharp.Commit + "/src/" + project + "/" + project + ".csproj"
-		body := "<Project/>"
+	files := map[string]string{
+		"pal-csharp-" + commit + "/src/Pal.Tool/Pal.Tool.csproj":               "<Project/>",
+		"pal-csharp-" + commit + "/src/Pal.Annotations/Pal.Annotations.csproj": "<Project/>",
+		"pal-csharp-" + commit + "/tools/fstar-version.txt":                    fstarDate + "\n",
+	}
+	for name, body := range files {
 		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0644, Size: int64(len(body))}); err != nil {
 			t.Fatal(err)
 		}
@@ -48,36 +55,97 @@ func sourceFixture(t *testing.T) (*Manager, *fakeProcess, *atomic.Int32, *atomic
 	if err := gz.Close(); err != nil {
 		t.Fatal(err)
 	}
-	hash := sha256.Sum256(archive.Bytes())
-	requests := &atomic.Int32{}
+	return archive.Bytes()
+}
+
+type fakeCSharpTag struct {
+	tag       string
+	commit    string
+	fstarDate string
+	archive   []byte
+}
+
+func newFakeSourceServer(t *testing.T, tags ...fakeCSharpTag) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	for i := range tags {
+		tags[i].archive = makeSourceArchive(t, tags[i].commit, tags[i].fstarDate)
+	}
+	downloads := &atomic.Int32{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		w.Write(archive.Bytes())
+		switch {
+		case r.URL.Path == "/repos/FStarLang/pal-csharp/git/matching-refs/tags/olympus/nightly-":
+			var refs []map[string]any
+			for _, tg := range tags {
+				refs = append(refs, map[string]any{
+					"ref":    "refs/tags/" + tg.tag,
+					"object": map[string]any{"type": "commit", "sha": tg.commit},
+				})
+			}
+			json.NewEncoder(w).Encode(refs)
+		case strings.HasPrefix(r.URL.Path, "/repos/FStarLang/pal-csharp/git/ref/tags/"):
+			want := strings.TrimPrefix(r.URL.Path, "/repos/FStarLang/pal-csharp/git/ref/tags/")
+			for _, tg := range tags {
+				if tg.tag == want {
+					json.NewEncoder(w).Encode(map[string]any{
+						"ref":    "refs/tags/" + tg.tag,
+						"object": map[string]any{"type": "commit", "sha": tg.commit},
+					})
+					return
+				}
+			}
+			http.NotFound(w, r)
+		case strings.HasPrefix(r.URL.Path, "/FStarLang/pal-csharp/tar.gz/"):
+			commit := strings.TrimPrefix(r.URL.Path, "/FStarLang/pal-csharp/tar.gz/")
+			for _, tg := range tags {
+				if tg.commit == commit {
+					downloads.Add(1)
+					w.Write(tg.archive)
+					return
+				}
+			}
+			http.NotFound(w, r)
+		default:
+			http.NotFound(w, r)
+		}
 	}))
 	t.Cleanup(server.Close)
-	m.Release.CSharp.Artifact.URL = server.URL
-	m.Release.CSharp.Artifact.SHA256 = hex.EncodeToString(hash[:])
-	return m, p, requests, fstarRequests
+	return server, downloads
+}
+
+func sourceFixture(t *testing.T) (*Manager, *fakeProcess, *atomic.Int32, *atomic.Int32) {
+	t.Helper()
+	m, p, fstarRequests := fixture(t)
+	server, sourceRequests := newFakeSourceServer(t, fakeCSharpTag{
+		tag:       testTag,
+		commit:    testCommit,
+		fstarDate: "2026-12-16",
+	})
+	m.CSharpSrc = csharp.SourceResolver{
+		Client:       server.Client(),
+		APIBase:      server.URL,
+		CodeloadBase: server.URL,
+	}
+	return m, p, sourceRequests, fstarRequests
 }
 
 func TestAutomaticInstallBuildsPackagesAndReusesInstallation(t *testing.T) {
 	m, p, sourceRequests, fstarRequests := sourceFixture(t)
 	ctx := context.Background()
-	root, err := m.Install(ctx, "", "")
+	res, err := m.Install(ctx, InstallOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	status, err := m.Doctor(ctx, "")
-	if err != nil || status.Root != root || status.Version != m.Release.CSharp.Version {
+	if err != nil || status.Root != res.Root || status.Version != testVersion || status.Nightly != testNightly {
 		t.Fatalf("doctor after automatic install: %+v %v", status, err)
 	}
 	if p.packs.Load() != 2 || p.installs.Load() != 1 || sourceRequests.Load() != 1 || fstarRequests.Load() != 1 {
 		t.Fatal("automatic install did not build both packages and provision the toolchain")
 	}
-	if err := os.RemoveAll(m.feedDir()); err != nil {
+	if err := os.RemoveAll(m.feedDir(testVersion, testCommit)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Install(ctx, "", ""); err != nil {
+	if _, err := m.Install(ctx, InstallOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if p.packs.Load() != 2 || p.installs.Load() != 1 || sourceRequests.Load() != 1 || fstarRequests.Load() != 1 {
@@ -88,44 +156,44 @@ func TestAutomaticInstallBuildsPackagesAndReusesInstallation(t *testing.T) {
 func TestAutomaticReinstallUsesCachedPackages(t *testing.T) {
 	m, p, sourceRequests, fstarRequests := sourceFixture(t)
 	ctx := context.Background()
-	root, err := m.Install(ctx, "", "")
+	res, err := m.Install(ctx, InstallOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.RemoveAll(root); err != nil {
+	if err := os.RemoveAll(res.Root); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Install(ctx, "", m.Release.CSharp.Version); err != nil {
+	if _, err := m.Install(ctx, InstallOptions{Version: testVersion}); err != nil {
 		t.Fatal(err)
 	}
 	if p.packs.Load() != 2 || p.installs.Load() != 2 || sourceRequests.Load() != 1 || fstarRequests.Load() != 1 {
 		t.Fatal("cached packages or shared F* dependency were not reused")
 	}
-	if err := os.RemoveAll(root); err != nil {
+	if err := os.RemoveAll(res.Root); err != nil {
 		t.Fatal(err)
 	}
-	packageFile := filepath.Join(m.feedDir(), "packages", csharp.ToolPackage+"."+m.Release.CSharp.Version+".nupkg")
+	packageFile := filepath.Join(m.feedDir(testVersion, testCommit), "packages", csharp.ToolPackage+"."+testVersion+".nupkg")
 	if err := os.WriteFile(packageFile, []byte("damaged cache"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Install(ctx, "", ""); err == nil || !strings.Contains(err.Error(), "SHA256 mismatch") {
+	if _, err := m.Install(ctx, InstallOptions{}); err == nil || !strings.Contains(err.Error(), "SHA256 mismatch") {
 		t.Fatalf("corrupted package cache accepted: %v", err)
 	}
 }
 
 func TestFailedAutomaticBuildDoesNotPublishPackages(t *testing.T) {
-	m, p, sourceRequests, fstarRequests := sourceFixture(t)
+	m, p, _, fstarRequests := sourceFixture(t)
 	p.failPack = csharp.AnnotationsPackage
 	ctx := context.Background()
-	if _, err := m.Install(ctx, "", ""); err == nil {
+	if _, err := m.Install(ctx, InstallOptions{}); err == nil {
 		t.Fatal("partial package build accepted")
 	}
-	for _, target := range []string{m.feedDir(), m.installDir(m.Release.CSharp.Version)} {
+	for _, target := range []string{m.feedDir(testVersion, testCommit), m.installDir(testVersion)} {
 		if _, err := os.Stat(target); !os.IsNotExist(err) {
 			t.Fatalf("partial build published at %s: %v", target, err)
 		}
 	}
-	entries, err := os.ReadDir(filepath.Dir(m.feedDir()))
+	entries, err := os.ReadDir(filepath.Dir(m.feedDir(testVersion, testCommit)))
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("failed build left a staging directory: %v %v", entries, err)
 	}
@@ -133,29 +201,15 @@ func TestFailedAutomaticBuildDoesNotPublishPackages(t *testing.T) {
 		t.Fatal("failed package build continued into toolchain installation")
 	}
 	p.failPack = ""
-	if _, err := m.Install(ctx, "", ""); err != nil {
+	if _, err := m.Install(ctx, InstallOptions{}); err != nil {
 		t.Fatal(err)
-	}
-	if sourceRequests.Load() != 1 {
-		t.Fatal("retry did not reuse the checksummed source archive")
-	}
-}
-
-func TestSourceHashCheckedBeforeBuild(t *testing.T) {
-	m, p, _, fstarRequests := sourceFixture(t)
-	m.Release.CSharp.Artifact.SHA256 = strings.Repeat("0", 64)
-	if _, err := m.Install(context.Background(), "", ""); err == nil || !strings.Contains(err.Error(), "SHA256 mismatch") {
-		t.Fatalf("source with wrong checksum accepted: %v", err)
-	}
-	if p.packs.Load() != 0 || p.installs.Load() != 0 || fstarRequests.Load() != 0 {
-		t.Fatal("unverified source was built")
 	}
 }
 
 func TestMissingSDKStopsBootstrapWithInstallationLink(t *testing.T) {
 	m, p, sourceRequests, fstarRequests := sourceFixture(t)
 	p.sdkError = errors.New("dotnet not found")
-	if _, err := m.Install(context.Background(), "", ""); err == nil || !strings.Contains(err.Error(), csharp.SDKDownloadURL) {
+	if _, err := m.Install(context.Background(), InstallOptions{}); err == nil || !strings.Contains(err.Error(), csharp.SDKDownloadURL) {
 		t.Fatalf("missing SDK guidance: %v", err)
 	}
 	if sourceRequests.Load() != 0 || fstarRequests.Load() != 0 || p.packs.Load() != 0 {
@@ -169,11 +223,12 @@ func TestMissingSDKStopsBootstrapWithInstallationLink(t *testing.T) {
 
 func TestInstallOptionsDoNotGuessVersions(t *testing.T) {
 	m, p, sourceRequests, fstarRequests := sourceFixture(t)
-	for _, args := range []struct{ feed, version string }{
-		{"", "9.0.0"}, {t.TempDir(), ""},
+	for _, opts := range []InstallOptions{
+		{Version: "9.0.0"},
+		{Feed: t.TempDir()},
 	} {
-		if _, err := m.Install(context.Background(), args.feed, args.version); err == nil {
-			t.Fatalf("invalid source/feed options accepted: %+v", args)
+		if _, err := m.Install(context.Background(), opts); err == nil {
+			t.Fatalf("invalid source/feed options accepted: %+v", opts)
 		}
 	}
 	if p.packs.Load() != 0 || p.installs.Load() != 0 || sourceRequests.Load() != 0 || fstarRequests.Load() != 0 {

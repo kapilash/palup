@@ -12,8 +12,13 @@ import (
 
 func writeProjectPin(t *testing.T, m *Manager, version string) string {
 	t.Helper()
+	return writeProjectPinWithFStar(t, m, version, testNightly, testSolver)
+}
+
+func writeProjectPinWithFStar(t *testing.T, m *Manager, version, nightly, solver string) string {
+	t.Helper()
 	data, err := (project.Config{}).WithCSharp(project.Toolchain{
-		Version: version, FStar: m.Release.Nightly, Z3: m.Release.Solver,
+		Version: version, FStar: nightly, Z3: solver,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -31,7 +36,7 @@ func TestProjectPinSelectsInstalledVersionAndRejectsOverrides(t *testing.T) {
 	feed := t.TempDir()
 	for _, version := range []string{"1.2.3", "2.3.4"} {
 		writeFeed(t, feed, version, "original")
-		if _, err := m.Install(ctx, feed, version); err != nil {
+		if _, err := m.Install(ctx, InstallOptions{Feed: feed, Version: version}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -45,14 +50,14 @@ func TestProjectPinSelectsInstalledVersionAndRejectsOverrides(t *testing.T) {
 	if !strings.HasPrefix(p.child.Args[0], m.installDir("1.2.3")+string(filepath.Separator)) {
 		t.Fatalf("run selected another version: %v", p.child.Args)
 	}
-	if version, err := m.InstallVersion(feed, ""); err != nil || version != "1.2.3" {
-		t.Fatalf("install ignored pin: %s %v", version, err)
+	if pin, err := m.InstallPlan(InstallOptions{Feed: feed}); err != nil || pin.Version != "1.2.3" {
+		t.Fatalf("install ignored pin: %+v %v", pin, err)
 	}
-	if _, err := m.Install(ctx, feed, ""); err != nil {
+	if _, err := m.Install(ctx, InstallOptions{Feed: feed}); err != nil {
 		t.Fatal(err)
 	}
 	for _, operation := range []func() error{
-		func() error { _, err := m.Install(ctx, feed, "2.3.4"); return err },
+		func() error { _, err := m.Install(ctx, InstallOptions{Feed: feed, Version: "2.3.4"}); return err },
 		func() error { _, err := m.Doctor(ctx, "2.3.4"); return err },
 		func() error { return m.Run(ctx, "2.3.4", []string{"setup"}, nil, nil, nil) },
 	} {
@@ -64,17 +69,15 @@ func TestProjectPinSelectsInstalledVersionAndRejectsOverrides(t *testing.T) {
 	if _, err := m.Doctor(ctx, ""); err == nil || !strings.Contains(err.Error(), "3.4.5 is not installed") {
 		t.Fatalf("missing pinned installation fell back: %v", err)
 	}
-	if _, err := m.InstallVersion("", ""); err == nil || !strings.Contains(err.Error(), "use --feed") {
+	if _, err := m.InstallPlan(InstallOptions{}); err == nil || !strings.Contains(err.Error(), "use --feed") {
 		t.Fatalf("unavailable source version fell back: %v", err)
 	}
 }
 
-func TestProjectPinRejectsUnsupportedToolchain(t *testing.T) {
+func TestProjectPinRejectsInvalidToolchainFormat(t *testing.T) {
 	m, _, _ := fixture(t)
-	m.Release.Nightly = "nightly-unsupported"
-	writeProjectPin(t, m, m.Release.CSharp.Version)
-	m.Release.Nightly = "nightly-2026-12-10"
-	if _, err := m.InstallVersion("", ""); err == nil || !strings.Contains(err.Error(), "does not support") {
+	writeProjectPinWithFStar(t, m, testVersion, "nightly-unsupported", testSolver)
+	if _, err := m.InstallPlan(InstallOptions{}); err == nil || !strings.Contains(err.Error(), "unsupported F* version") {
 		t.Fatalf("unsupported project toolchain was ignored: %v", err)
 	}
 }

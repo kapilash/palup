@@ -1,9 +1,9 @@
 # palup
 
 A small, standalone Go toolchain manager for PAL verification tools.
-The developer preview downloads pinned C# source, builds and caches its packages,
-provisions a pinned native F*/Pulse/Z3 bundle, initializes existing C# projects,
-and runs `palcs` with a portable project pin.
+The developer preview resolves the latest `olympus/nightly-YYYY-MM-DD` C# source tag,
+builds and caches its packages, provisions the matching native F*/Pulse/Z3 nightly
+bundle, initializes existing C# projects, and runs `palcs` with a portable project pin.
 
 ## Build
 
@@ -29,13 +29,24 @@ default. Put that directory on `PATH` to invoke it as `palup`.
 ```
 
 No manual repository clone, `dotnet pack`, `--feed`, or `--version` is needed.
-The first install downloads a checksummed source snapshot at
-[`FStarLang/pal-csharp` commit `108e16e`](https://github.com/FStarLang/pal-csharp/tree/108e16e03cb8cb3af7d5496aa30745f6758d0678),
-builds the tool and annotations as `0.0.0-preview.108e16e`, then installs them
-with F* `nightly-2026-12-10` and bundled Z3 `5.3.0`. Packages are cached for reuse.
+The first install resolves the latest `olympus/nightly-YYYY-MM-DD` tag from
+[`FStarLang/pal-csharp`](https://github.com/FStarLang/pal-csharp), builds the tool
+and annotations as `0.0.0-nightly.YYYYMMDD`, reads `tools/fstar-version.txt` from
+that checkout, and installs the matching F* nightly bundle (with bundled Z3) from
+[`FStarLang/FStar-nightly`](https://github.com/FStarLang/FStar-nightly) using the
+upstream SHA-256 release asset digest. Packages and F* bundles are cached for reuse.
 Building restores dependencies using your normal user-level NuGet settings, so
 the first install needs access to GitHub and your configured package sources.
 On an unconfigured machine, NuGet normally uses nuget.org. Git is not required.
+Set `GITHUB_TOKEN` (or `GH_TOKEN`) if you need authenticated GitHub API requests.
+
+To install a specific nightly or override the F* nightly version:
+
+```sh
+./palup install csharp --version 0.0.0-nightly.20261218
+./palup install csharp --fstar nightly
+./palup install csharp --fstar nightly-2026-12-16
+```
 
 The **.NET 10 SDK** is required. If it is missing, `palup` stops before downloading
 anything and prints the [official .NET 10 download page](https://dotnet.microsoft.com/download/dotnet/10.0).
@@ -102,8 +113,8 @@ Commit the resulting `.palup.json` with the project:
   "schema": 1,
   "tools": {
     "csharp": {
-      "version": "0.0.0-preview.108e16e",
-      "fstar": "nightly-2026-12-10",
+      "version": "0.0.0-nightly.20261218",
+      "fstar": "nightly-2026-12-16",
       "z3": "5.3.0"
     }
   }
@@ -167,11 +178,27 @@ Versions coexist. Without a project pin, select explicitly if more than one
 is installed:
 
 ```sh
-./palup run csharp --version 0.0.0-preview.108e16e -- verify Identity.cs
+./palup run csharp --version 0.0.0-nightly.20261218 -- verify Identity.cs
 ```
 
-This also applies if you installed the earlier `0.0.0-local.1` preview alongside
-the new source-built version.
+### Managing installations and garbage collection
+
+List installed C# versions and F* toolchains (including any unreferenced bundles):
+
+```sh
+./palup list
+```
+
+Uninstall older C# versions and reclaim unreferenced F* toolchains, cached feeds,
+and download archives (preserving `cache/nuget`):
+
+```sh
+./palup uninstall csharp --version 0.0.0-nightly.20261210 --gc
+./palup uninstall csharp --all --gc
+./palup gc --dry-run
+./palup gc
+./palup install csharp --gc
+```
 
 There is no implicit upgrade or global "latest" selection.
 Repeating a source installation reuses the validated installation without

@@ -95,7 +95,7 @@ func initFixture(t *testing.T) (*Manager, *projectProcess, string) {
 	m, base, _ := fixture(t)
 	feed := t.TempDir()
 	writeFeed(t, feed, "1.2.3", "original")
-	if _, err := m.Install(context.Background(), feed, "1.2.3"); err != nil {
+	if _, err := m.Install(context.Background(), InstallOptions{Feed: feed, Version: "1.2.3"}); err != nil {
 		t.Fatal(err)
 	}
 	file := filepath.Join(m.Directory, "Existing.csproj")
@@ -137,7 +137,7 @@ func TestInitAddsReferencePinsAndIsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	pinned, _ := parsed.CSharp()
-	if pinned == nil || pinned.Version != "1.2.3" || pinned.FStar != m.Release.Nightly || pinned.Z3 != m.Release.Solver {
+	if pinned == nil || pinned.Version != "1.2.3" || pinned.FStar != testNightly || pinned.Z3 != testSolver {
 		t.Fatalf("incorrect project pin: %s", pinData)
 	}
 	wantSources := "-p:RestoreAdditionalProjectSources=approved%3B" + filepath.Join(m.installDir("1.2.3"), "packages")

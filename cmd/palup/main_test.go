@@ -86,3 +86,20 @@ func TestInitAcceptsProjectAndConfigWithoutInstalling(t *testing.T) {
 		t.Fatal("uninstalled init published a project pin")
 	}
 }
+
+func TestListAndGCCommandsOnEmptyHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("PALUP_HOME", home)
+	if err := execute(context.Background(), []string{"list"}, nil, io.Discard, io.Discard); err != nil {
+		t.Fatalf("list failed: %v", err)
+	}
+	if err := execute(context.Background(), []string{"list", "csharp"}, nil, io.Discard, io.Discard); err != nil {
+		t.Fatalf("list csharp failed: %v", err)
+	}
+	if err := execute(context.Background(), []string{"gc", "--dry-run"}, nil, io.Discard, io.Discard); err != nil {
+		t.Fatalf("gc --dry-run failed: %v", err)
+	}
+	if err := execute(context.Background(), []string{"uninstall", "csharp"}, nil, io.Discard, io.Discard); err == nil {
+		t.Fatal("uninstall without --version or --all succeeded")
+	}
+}

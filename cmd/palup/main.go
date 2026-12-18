@@ -17,18 +17,25 @@ import (
 var version = "dev"
 
 const usage = `Usage:
-  palup install csharp [--nuget-config PATH]
-  palup install csharp --feed DIR --version VERSION
+  palup install csharp [--version VERSION] [--fstar TAG] [--nuget-config PATH] [--gc]
+  palup install csharp --feed DIR --version VERSION [--fstar TAG] [--gc]
+  palup uninstall csharp (--version VERSION | --all) [--gc]
+  palup list [csharp]
+  palup gc [--dry-run]
   palup init csharp [--project PATH] [--version VERSION] [--nuget-config PATH]
   palup doctor csharp [--version VERSION]
   palup run csharp [--version VERSION] -- <palcs arguments>
   palup --version
 
-Downloads pinned C# source and builds/caches packages with the .NET 10 SDK.
+Downloads the latest olympus/nightly-YYYY-MM-DD pal-csharp source tag (or a pinned
+0.0.0-nightly.YYYYMMDD version), builds/caches packages with the .NET 10 SDK, and
+provisions the matching F* nightly bundle from FStarLang/FStar-nightly.
+Use --fstar nightly or --fstar nightly-YYYY-MM-DD to override the F* nightly version.
 Source builds honor user NuGet settings; use --nuget-config for an explicit file.
 Use --feed and --version to supply existing local packages instead.
 SDK download: https://dotnet.microsoft.com/download/dotnet/10.0
 PALUP_HOME overrides the per-user installation directory.
+GITHUB_TOKEN (or GH_TOKEN) is used if set when querying GitHub APIs.
 init adds a matching annotations reference to an existing C# project and pins it.
 install, doctor, and run honor the nearest parent .palup.json.
 No shell profiles or system SDKs are modified; no dotnet tool is registered.
@@ -57,19 +64,33 @@ func execute(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		fmt.Fprintln(stdout, "palup", version)
 		return nil
 	}
-	if len(args) < 2 || args[1] != "csharp" {
-		return fmt.Errorf("expected install, init, doctor, or run followed by csharp; see palup --help")
-	}
 	command := args[0]
-	if command != "install" && command != "init" && command != "doctor" && command != "run" {
+	switch command {
+	case "gc":
+		return executeGC(args[1:], stdout, stderr)
+	case "list":
+		return executeList(args[1:], stdout, stderr)
+	case "install", "uninstall", "init", "doctor", "run":
+		// handled below
+	default:
 		return fmt.Errorf("unknown command %q; see palup --help", command)
+	}
+	if len(args) < 2 || args[1] != "csharp" {
+		return fmt.Errorf("expected %s followed by csharp; see palup --help", command)
 	}
 	flags := flag.NewFlagSet(command+" csharp", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	selection := flags.String("version", "", "exact C# package version")
-	var feed, nugetConfig, projectFile string
+	var feed, fstarTag, nugetConfig, projectFile string
+	var runGC, uninstallAll bool
 	if command == "install" {
 		flags.StringVar(&feed, "feed", "", "flat local NuGet feed directory")
+		flags.StringVar(&fstarTag, "fstar", "", "F* nightly override (nightly or nightly-YYYY-MM-DD)")
+		flags.BoolVar(&runGC, "gc", false, "remove unreferenced F* toolchains and caches after install")
+	}
+	if command == "uninstall" {
+		flags.BoolVar(&uninstallAll, "all", false, "uninstall all C# versions for the current platform")
+		flags.BoolVar(&runGC, "gc", false, "remove unreferenced F* toolchains and caches after uninstall")
 	}
 	if command == "install" || command == "init" {
 		flags.StringVar(&nugetConfig, "nuget-config", "", "NuGet.Config for dependency restore")
@@ -109,21 +130,41 @@ func execute(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 	}
 	switch command {
 	case "install":
-		selected, err := m.InstallVersion(feed, *selection)
-		if err != nil {
-			return err
-		}
 		if feed != "" {
 			feed, err = filepath.Abs(feed)
 			if err != nil {
 				return err
 			}
 		}
-		root, err := m.Install(ctx, feed, selected)
+		res, err := m.Install(ctx, manager.InstallOptions{
+			Feed:    feed,
+			Version: *selection,
+			FStar:   fstarTag,
+			GC:      runGC,
+		})
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "Installed C# %s for %s\nLocal packages: %s\n", selected, m.Platform, filepath.Join(root, "packages"))
+		fmt.Fprintf(stdout, "Installed C# %s for %s (F* %s, Z3 %s)\nLocal packages: %s\n",
+			res.Version, res.Platform, res.Nightly, res.Solver, filepath.Join(res.Root, "packages"))
+		if res.GC != nil {
+			printGCResult(stdout, *res.GC)
+		}
+	case "uninstall":
+		res, err := m.Uninstall(*selection, uninstallAll, runGC)
+		if err != nil {
+			return err
+		}
+		if len(res.Removed) == 0 {
+			fmt.Fprintf(stdout, "No C# versions installed for %s\n", m.Platform)
+		} else {
+			for _, ver := range res.Removed {
+				fmt.Fprintf(stdout, "Uninstalled C# %s (%s)\n", ver, m.Platform)
+			}
+		}
+		if res.GC != nil {
+			printGCResult(stdout, *res.GC)
+		}
 	case "init":
 		result, err := m.Init(ctx, projectFile, *selection)
 		if err != nil {
@@ -141,4 +182,113 @@ func execute(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		return m.Run(ctx, *selection, flags.Args(), stdin, stdout, stderr)
 	}
 	return nil
+}
+
+func executeGC(args []string, stdout, stderr io.Writer) error {
+	flags := flag.NewFlagSet("gc", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	dryRun := flags.Bool("dry-run", false, "show what would be removed without deleting anything")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return fmt.Errorf("unexpected arguments: %v", flags.Args())
+	}
+	home, err := sys.Home()
+	if err != nil {
+		return err
+	}
+	m := manager.New(home, stderr)
+	res, err := m.GC(*dryRun)
+	if err != nil {
+		return err
+	}
+	printGCResult(stdout, res)
+	return nil
+}
+
+func executeList(args []string, stdout, stderr io.Writer) error {
+	flags := flag.NewFlagSet("list", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() > 1 || (flags.NArg() == 1 && flags.Arg(0) != "csharp") {
+		return fmt.Errorf("usage: palup list [csharp]")
+	}
+	home, err := sys.Home()
+	if err != nil {
+		return err
+	}
+	m := manager.New(home, stderr)
+	res, err := m.List()
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "C# installations (%s):\n", m.Platform)
+	if len(res.Tools) == 0 {
+		fmt.Fprintln(stdout, "  (none)")
+	} else {
+		for _, t := range res.Tools {
+			solver := t.Solver
+			if solver == "" {
+				solver = "unknown"
+			}
+			fmt.Fprintf(stdout, "  %s  (F* %s, Z3 %s)\n", t.Version, t.Nightly, solver)
+		}
+	}
+	fmt.Fprintln(stdout, "F* toolchains:")
+	if len(res.Toolchains) == 0 {
+		fmt.Fprintln(stdout, "  (none)")
+	} else {
+		for _, tc := range res.Toolchains {
+			state := "in use"
+			if !tc.Referenced {
+				state = "unreferenced"
+			}
+			solver := tc.Solver
+			if solver == "" {
+				solver = "unknown"
+			}
+			fmt.Fprintf(stdout, "  %s  %s  (Z3 %s, %s)\n", tc.Nightly, tc.Platform, solver, state)
+		}
+	}
+	return nil
+}
+
+func printGCResult(w io.Writer, res manager.GCResult) {
+	if len(res.Removed) == 0 {
+		fmt.Fprintln(w, "Nothing to clean up.")
+		return
+	}
+	verb := "Removed"
+	if res.DryRun {
+		verb = "Would remove"
+	}
+	for _, entry := range res.Removed {
+		fmt.Fprintf(w, "%s %s: %s (%s)\n", verb, entry.Kind, entry.Path, formatBytes(entry.Bytes))
+	}
+	if res.DryRun {
+		fmt.Fprintf(w, "Would reclaim %s across %d item(s).\n", formatBytes(res.BytesReclaimed), len(res.Removed))
+	} else {
+		fmt.Fprintf(w, "Reclaimed %s across %d item(s).\n", formatBytes(res.BytesReclaimed), len(res.Removed))
+	}
+}
+
+func formatBytes(b int64) string {
+	const (
+		kb = 1024
+		mb = 1024 * kb
+		gb = 1024 * mb
+	)
+	switch {
+	case b >= gb:
+		return fmt.Sprintf("%.1f GiB", float64(b)/gb)
+	case b >= mb:
+		return fmt.Sprintf("%.1f MiB", float64(b)/mb)
+	case b >= kb:
+		return fmt.Sprintf("%.1f KiB", float64(b)/kb)
+	default:
+		return fmt.Sprintf("%d B", b)
+	}
 }

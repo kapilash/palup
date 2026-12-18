@@ -118,3 +118,57 @@ func Download(ctx context.Context, client *http.Client, cache, url, digest strin
 	}
 	return filepath.Join(target, "archive"), nil
 }
+
+// DownloadAndHash downloads url into the content-addressed cache directory,
+// computes its SHA256 digest, and returns the cached archive path and digest.
+func DownloadAndHash(ctx context.Context, client *http.Client, cache, url string) (string, string, error) {
+	if err := os.MkdirAll(cache, 0700); err != nil {
+		return "", "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return "", "", err
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return "", "", err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return "", "", fmt.Errorf("download %s: %s", url, res.Status)
+	}
+	stage, err := os.MkdirTemp(cache, ".download-")
+	if err != nil {
+		return "", "", err
+	}
+	defer os.RemoveAll(stage)
+	f, err := os.OpenFile(filepath.Join(stage, "archive"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return "", "", err
+	}
+	h := sha256.New()
+	const limit = 1 << 30
+	n, copyErr := io.Copy(io.MultiWriter(f, h), io.LimitReader(res.Body, limit+1))
+	closeErr := f.Close()
+	if copyErr != nil {
+		return "", "", copyErr
+	}
+	if closeErr != nil {
+		return "", "", closeErr
+	}
+	if n > limit {
+		return "", "", fmt.Errorf("download exceeds 1 GiB limit")
+	}
+	digest := hex.EncodeToString(h.Sum(nil))
+	target := filepath.Join(cache, digest)
+	if err := os.Rename(stage, target); err != nil {
+		file, check := checkedDownload(target, digest)
+		if check != nil {
+			return "", "", err
+		}
+		return file, digest, nil
+	}
+	return filepath.Join(target, "archive"), digest, nil
+}
