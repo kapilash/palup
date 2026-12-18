@@ -5,6 +5,31 @@ The developer preview resolves the latest `olympus/nightly-YYYY-MM-DD` C# source
 builds and caches its packages, provisions the matching native F*/Pulse/Z3 nightly
 bundle, initializes existing C# projects, and runs `palcs` with a portable project pin.
 
+## Download
+
+Prebuilt binaries are available from [GitHub Releases](https://github.com/kapilash/palup/releases)
+as a convenience for developer-preview users. **Go is not required to run them.**
+Choose the asset for your OS and architecture (`amd64` means x64; `darwin` means
+macOS), rename it to `palup` or `palup.exe`, and place it in a directory on `PATH`.
+On macOS and Linux, make it executable with `chmod +x palup`.
+The C# toolchain still requires the **.NET 10 SDK**.
+
+> [!IMPORTANT]
+> These are developer-preview convenience builds. macOS binaries are not signed
+> with an Apple Developer ID or notarized, and Windows binaries are not
+> Authenticode-signed. Your OS may warn about or block them. 
+
+Only run a binary if you trust its source:
+
+- **macOS:** After attempting to run it, you may be able to approve that specific
+  binary in **System Settings > Privacy & Security > Open Anyway**.
+  See [Apple's guidance](https://support.apple.com/en-us/102445).
+- **Windows:** For an unrecognized-app SmartScreen warning, **More info > Run
+  anyway** may be available. Smart App Control or organization policy may prevent
+  an override.
+
+If you prefer not to approve an unsigned download, build from source as described below.
+
 ## Build
 
 Requires Go 1.25 or later to build; the resulting executable does not require Go
