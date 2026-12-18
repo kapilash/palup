@@ -200,6 +200,21 @@ and download archives (preserving `cache/nuget`):
 ./palup install csharp --gc
 ```
 
+### Updating `palup` itself
+
+Release builds can check for and apply updates from GitHub Releases (verifying
+the upstream SHA-256 asset digest and smoke-testing `--version` before replacing
+the binary):
+
+```sh
+palup self update --check
+palup self update
+```
+
+On Windows, the running executable is renamed to `palup.exe.old` during the swap
+and cleaned up automatically on the next invocation. Local `dev` builds refuse
+to self-update unless `--force` is passed.
+
 There is no implicit upgrade or global "latest" selection.
 Repeating a source installation reuses the validated installation without
 rebuilding. Reusing an installed version number for different package contents

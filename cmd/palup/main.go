@@ -11,10 +11,14 @@ import (
 	"path/filepath"
 
 	"github.com/kapilash/palup/internal/manager"
+	"github.com/kapilash/palup/internal/selfupdate"
 	"github.com/kapilash/palup/internal/sys"
 )
 
-var version = "dev"
+var (
+	version = "dev"
+	repo    = ""
+)
 
 const usage = `Usage:
   palup install csharp [--version VERSION] [--fstar TAG] [--nuget-config PATH] [--gc]
@@ -25,6 +29,7 @@ const usage = `Usage:
   palup init csharp [--project PATH] [--version VERSION] [--nuget-config PATH]
   palup doctor csharp [--version VERSION]
   palup run csharp [--version VERSION] -- <palcs arguments>
+  palup self update [--check] [--version TAG] [--force]
   palup --version
 
 Downloads the latest olympus/nightly-YYYY-MM-DD pal-csharp source tag (or a pinned
@@ -42,6 +47,7 @@ No shell profiles or system SDKs are modified; no dotnet tool is registered.
 `
 
 func main() {
+	selfupdate.CleanupOld()
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 	err := execute(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
@@ -70,6 +76,8 @@ func execute(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		return executeGC(args[1:], stdout, stderr)
 	case "list":
 		return executeList(args[1:], stdout, stderr)
+	case "self":
+		return executeSelf(ctx, args[1:], stdout, stderr)
 	case "install", "uninstall", "init", "doctor", "run":
 		// handled below
 	default:
@@ -180,6 +188,44 @@ func execute(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 			s.Version, s.Platform, s.Nightly, s.Solver, s.FStar, filepath.Join(s.Root, "packages"))
 	case "run":
 		return m.Run(ctx, *selection, flags.Args(), stdin, stdout, stderr)
+	}
+	return nil
+}
+
+func executeSelf(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	if len(args) == 0 || args[0] != "update" {
+		return fmt.Errorf("usage: palup self update [--check] [--version TAG] [--force]")
+	}
+	flags := flag.NewFlagSet("self update", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	checkOnly := flags.Bool("check", false, "check for updates without replacing palup")
+	target := flags.String("version", "", "specific release tag to install (default: latest)")
+	force := flags.Bool("force", false, "update even if already at that version or running a dev build")
+	if err := flags.Parse(args[1:]); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return fmt.Errorf("unexpected arguments: %v", flags.Args())
+	}
+	updater := selfupdate.Updater{Repo: repo}
+	res, err := updater.Update(ctx, selfupdate.Options{
+		CurrentVersion: version,
+		TargetVersion:  *target,
+		CheckOnly:      *checkOnly,
+		Force:          *force,
+	})
+	if err != nil {
+		return err
+	}
+	switch {
+	case *checkOnly && res.UpToDate:
+		fmt.Fprintf(stdout, "palup %s is up to date\n", res.CurrentVersion)
+	case *checkOnly:
+		fmt.Fprintf(stdout, "Update available: %s -> %s\n", res.CurrentVersion, res.LatestVersion)
+	case res.UpToDate:
+		fmt.Fprintf(stdout, "palup %s is already up to date\n", res.CurrentVersion)
+	case res.Updated:
+		fmt.Fprintf(stdout, "Updated palup %s -> %s (%s)\n", res.CurrentVersion, res.LatestVersion, res.Executable)
 	}
 	return nil
 }

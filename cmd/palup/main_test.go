@@ -102,4 +102,10 @@ func TestListAndGCCommandsOnEmptyHome(t *testing.T) {
 	if err := execute(context.Background(), []string{"uninstall", "csharp"}, nil, io.Discard, io.Discard); err == nil {
 		t.Fatal("uninstall without --version or --all succeeded")
 	}
+	if err := execute(context.Background(), []string{"self", "update"}, nil, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "dev build") {
+		t.Fatalf("self update on dev build did not refuse: %v", err)
+	}
+	if err := execute(context.Background(), []string{"self"}, nil, io.Discard, io.Discard); err == nil {
+		t.Fatal("self without subcommand succeeded")
+	}
 }
